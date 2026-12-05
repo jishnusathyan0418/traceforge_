@@ -23,6 +23,19 @@ CORS_ORIGINS=https://your-frontend.example.com
 
 Render's internal PostgreSQL URL can be pasted as provided. The application converts `postgres://` and `postgresql://` URLs to the installed psycopg 3 driver automatically.
 
+## Optional AI incident triage
+
+AI triage is disabled unless you configure a Google Gemini API key on the **backend API service**:
+
+```text
+GEMINI_API_KEY=<key from https://aistudio.google.com/apikey>
+GEMINI_MODEL=gemini-4-hydrogen
+```
+
+In Render, open the TraceForge API service, choose **Environment**, add these variables, and redeploy. Do not add the key to Vercel, a `VITE_` variable, the Python app being monitored, or committed source code. The key is used only by the backend; leaving it unset keeps the rest of TraceForge working and disables AI triage.
+
+An authenticated project member must explicitly confirm before each analysis. Only a redacted exception message, exception type, up to eight stack frames (file names only), and aggregate counts are sent; user IDs, release metadata, full file paths, and event context are excluded. Redaction cannot guarantee removal of all sensitive data. Google states that [free-tier prompts may be used to improve its products](https://ai.google.dev/gemini-api/docs/pricing). Do not analyze production incidents containing data you are not willing to share with Google. AI output is a suggestion, not a confirmed root cause. Each API process limits a user to five analysis requests per minute; provider quotas may be lower.
+
 Generate `JWT_SECRET` locally:
 
 ```bash

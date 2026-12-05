@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import WelcomePage from "./WelcomePage";
 import "./styles.css";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
@@ -7,6 +8,7 @@ const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 type Incident = {
   id: string;
   title: string;
+  latest_event_message: string | null;
   exception_type: string;
   status: string;
   level: string;
@@ -32,14 +34,47 @@ type ApiKeyResponse = {
   prefix: string;
 };
 
+type AiStatus = {
+  available: boolean;
+  model: string;
+};
+
+type IncidentAnalysis = {
+  summary: string;
+  likely_causes: string[];
+  recommended_actions: string[];
+  confidence: "low" | "medium" | "high";
+};
+
+type IncidentAnalysisResponse = {
+  model: string;
+  analysis: IncidentAnalysis;
+};
+
+type StackFrame = {
+  file: string;
+  function: string;
+  line: number;
+};
+
+type IncidentEvent = {
+  event_id: string;
+  environment: string;
+  level: string;
+  message: string;
+  stack_trace: StackFrame[];
+  received_at: string;
+};
+
 function slugify(value: string) {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
 function App() {
   const [token, setToken] = useState(localStorage.getItem("traceforge_token") || "");
-  const [email, setEmail] = useState("demo@example.com");
-  const [password, setPassword] = useState("password123");
+  const [authView, setAuthView] = useState<"login" | "register" | null>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organizationId, setOrganizationId] = useState("");
   const [organizationName, setOrganizationName] = useState("");
@@ -53,6 +88,15 @@ function App() {
   const [saving, setSaving] = useState(false);
   const [showOrganizationForm, setShowOrganizationForm] = useState(false);
   const [showProjectForm, setShowProjectForm] = useState(false);
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
+  const [aiStatusError, setAiStatusError] = useState("");
+  const [aiConsent, setAiConsent] = useState(false);
+  const [analysisByIncident, setAnalysisByIncident] = useState<Record<string, IncidentAnalysisResponse>>({});
+  const [analyzingIncidentId, setAnalyzingIncidentId] = useState("");
+  const [expandedIncidentId, setExpandedIncidentId] = useState("");
+  const [incidentDetail, setIncidentDetail] = useState<{ incidentId: string; event: IncidentEvent } | null>(null);
+  const [detailLoadingId, setDetailLoadingId] = useState("");
+  const [detailError, setDetailError] = useState<{ incidentId: string; message: string } | null>(null);
 
   async function api<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
     const headers = new Headers({ "Content-Type": "application/json" });
@@ -82,6 +126,13 @@ function App() {
       ]);
       setOrganizations(organizationList);
       setProjects(projectList);
+      try {
+        setAiStatus(await api<AiStatus>("/api/v1/ai/status"));
+        setAiStatusError("");
+      } catch (error) {
+        setAiStatus(null);
+        setAiStatusError(error instanceof Error ? error.message : "Could not check AI triage availability.");
+      }
       setOrganizationId(current =>
         organizationList.some(organization => organization.id === current)
           ? current
@@ -131,6 +182,7 @@ function App() {
       });
       localStorage.setItem("traceforge_token", body.access_token);
       setToken(body.access_token);
+      setAuthView(null);
       setMessage("Signed in.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Login failed.");
@@ -265,7 +317,100 @@ function App() {
     setOrganizations([]);
     setIncidents([]);
     setApiKey("");
+    setAiStatus(null);
+    setAnalysisByIncident({});
+    setAiConsent(false);
+    setAuthView(null);
     setMessage("");
+  }
+
+  async function sendSampleEvent() {
+    if (!apiKey) return;
+    setSaving(true);
+    setMessage("");
+    try {
+      const response = await fetch(`${API_URL}/api/v1/events`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `TraceForge ${apiKey}`,
+        },
+        body: JSON.stringify({
+          event_id: crypto.randomUUID(),
+          environment: "development",
+          level: "error",
+          exception: {
+            type: "RuntimeError",
+            message: "Sample payment request failed",
+          },
+          stack_trace: [{
+            file: "sample_app.py",
+            function: "process_payment",
+            line: 42,
+          }],
+          user_id: "sample-user",
+          release: "1.0.0",
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        const detail = body && typeof body === "object" && "detail" in body
+          ? body.detail
+          : undefined;
+        throw new Error(typeof detail === "string" ? detail : `HTTP ${response.status}`);
+      }
+      setMessage("Sample event accepted. It may take a few seconds to appear if your worker is enabled.");
+      window.setTimeout(() => void loadIncidents(), 1000);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not send the sample event.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function analyzeIncident(incidentId: string) {
+    if (!aiConsent) {
+      setMessage("Confirm the AI data-sharing notice before requesting an analysis.");
+      return;
+    }
+    setAnalyzingIncidentId(incidentId);
+    setMessage("");
+    try {
+      const result = await api<IncidentAnalysisResponse>(`/api/v1/incidents/${incidentId}/analysis`, {
+        method: "POST",
+        body: JSON.stringify({ confirm_external_processing: true }),
+      });
+      setAnalysisByIncident(current => ({ ...current, [incidentId]: result }));
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "AI analysis failed.");
+    } finally {
+      setAnalyzingIncidentId("");
+    }
+  }
+
+  async function toggleIncidentDetails(incidentId: string) {
+    if (expandedIncidentId === incidentId) {
+      setExpandedIncidentId("");
+      return;
+    }
+
+    setExpandedIncidentId(incidentId);
+    setIncidentDetail(null);
+    setDetailError(null);
+    setDetailLoadingId(incidentId);
+    try {
+      const event = await api<IncidentEvent>(
+        `/api/v1/incidents/${incidentId}/events/latest`
+      );
+      setIncidentDetail({ incidentId, event });
+    } catch (error) {
+      setDetailError({
+        incidentId,
+        message: error instanceof Error ? error.message : "Could not load the error details.",
+      });
+    } finally {
+      setDetailLoadingId(current => current === incidentId ? "" : current);
+    }
   }
 
   useEffect(() => {
@@ -276,30 +421,51 @@ function App() {
     void loadIncidents();
   }, [token, projectId]);
 
-  const integrationExample = `from traceforge import TraceForge
+  const integrationExample = `import os
+from traceforge import TraceForge
 
 client = TraceForge(
-    api_key="${apiKey || "YOUR_API_KEY"}",
-    endpoint="${API_URL}/api/v1/events",
+    api_key=os.environ["TRACEFORGE_API_KEY"],
+    endpoint=os.environ.get(
+        "TRACEFORGE_ENDPOINT",
+        "${API_URL}/api/v1/events",
+    ),
 )
 
 try:
-    raise RuntimeError("Example error")
+    raise RuntimeError("Sample payment request failed")
 except Exception as exc:
-    client.capture_exception(exc)`;
+    client.capture_exception(exc, user_id="sample-user", release="1.0.0")`;
 
   if (!token) {
+    if (!authView) {
+      return (
+        <WelcomePage
+          onSignIn={() => { setMessage(""); setAuthView("login"); }}
+          onCreateAccount={() => { setMessage(""); setAuthView("register"); }}
+        />
+      );
+    }
+
     return (
       <main className="shell auth-shell">
         <section className="panel auth-card">
-          <div className="eyebrow">TraceForge</div>
-          <h1>Production incidents, without the noise.</h1>
-          <p>Sign in to inspect grouped exceptions and affected users.</p>
-          <label>Email<input value={email} onChange={event => setEmail(event.target.value)} /></label>
-          <label>Password<input type="password" value={password} onChange={event => setPassword(event.target.value)} /></label>
+          <button className="text-back" onClick={() => { setAuthView(null); setMessage(""); }}>← Back to product guide</button>
+          <div className="eyebrow">TraceForge workspace</div>
+          <h1>{authView === "register" ? "Create your account" : "Welcome back"}</h1>
+          <p>{authView === "register" ? "Create an account to set up an organization and project." : "Sign in to manage projects and inspect grouped incidents."}</p>
+          <label>Email<input required type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} placeholder="you@example.com" /></label>
+          <label>Password<input required minLength={authView === "register" ? 8 : undefined} type="password" autoComplete={authView === "register" ? "new-password" : "current-password"} value={password} onChange={event => setPassword(event.target.value)} placeholder={authView === "register" ? "At least 8 characters" : "Your password"} /></label>
           <div className="actions">
-            <button onClick={login}>Sign in</button>
-            <button className="secondary" onClick={register}>Create account</button>
+            <button onClick={authView === "register" ? register : login}>
+              {authView === "register" ? "Create account" : "Sign in"}
+            </button>
+            <button className="secondary" onClick={() => {
+              setMessage("");
+              setAuthView(authView === "register" ? "login" : "register");
+            }}>
+              {authView === "register" ? "I already have an account" : "Create account"}
+            </button>
           </div>
           {message && <p className="message">{message}</p>}
         </section>
@@ -415,7 +581,15 @@ except Exception as exc:
                 <button className="secondary" onClick={copyApiKey}>Copy key</button>
               </div>
               <p className="helper-text">This key is shown once. Store it as a secret in your application.</p>
+              <pre><code>{`pip install "git+https://github.com/jishnusathyan0418/traceforge_@main#subdirectory=sdk-python"`}</code></pre>
               <pre><code>{integrationExample}</code></pre>
+              <div className="dashboard-env">
+                <p><code>TRACEFORGE_API_KEY</code> = the key copied above</p>
+                <p><code>TRACEFORGE_ENDPOINT</code> = <code>{API_URL}/api/v1/events</code></p>
+              </div>
+              <button className="secondary sample-event-button" onClick={sendSampleEvent} disabled={saving}>
+                {saving ? "Sending..." : "Send a safe sample error"}
+              </button>
               <p className="helper-text">The SDK source is in the repository’s <code>sdk-python</code> folder.</p>
             </>
           ) : (
@@ -432,6 +606,35 @@ except Exception as exc:
             <div className="panel metric"><span>Affected users</span><strong>{incidents.reduce((total, incident) => total + incident.affected_user_count, 0)}</strong></div>
           </section>
 
+          <section className="panel ai-consent-panel">
+            <div className="ai-consent-copy">
+              <span className="eyebrow"><span className="sparkle">✳</span> Optional AI triage</span>
+              <h2>Ask for a debugging lead</h2>
+              <p>
+                Sends a redacted exception message and up to 8 stack frames to Google Gemini only
+                when you click Analyze. User IDs, release metadata, and event context are excluded.
+                Redaction is best-effort.
+              </p>
+              {aiStatusError ? (
+                <p className="helper-text">Could not check AI availability: {aiStatusError}</p>
+              ) : aiStatus?.available ? (
+                <p className="ai-ready">Ready · {aiStatus.model}</p>
+              ) : (
+                <p className="helper-text">Not configured. Add <code>GEMINI_API_KEY</code> to the TraceForge API service environment to enable it.</p>
+              )}
+            </div>
+            {aiStatus?.available && (
+              <label className="consent-label">
+                <input
+                  type="checkbox"
+                  checked={aiConsent}
+                  onChange={event => setAiConsent(event.target.checked)}
+                />
+                I understand Google’s free-tier prompts may be used to improve its products, and I consent to sending this redacted incident for this analysis.
+              </label>
+            )}
+          </section>
+
           <section className="incident-list">
             {incidents.length === 0 ? (
               <div className="panel empty">No incidents yet for this project. Send an exception using the SDK to see it here.</div>
@@ -443,10 +646,27 @@ except Exception as exc:
                   <span className="pill">{incident.status}</span>
                 </div>
                 <h2>{incident.title}</h2>
+                {incident.latest_event_message && (
+                  <p className="incident-message-preview">
+                    <span>Latest error description</span>
+                    <strong>{incident.latest_event_message}</strong>
+                  </p>
+                )}
                 <div className="row stats">
                   <span>{incident.occurrence_count} occurrences</span>
                   <span>{incident.affected_user_count} affected users</span>
                 </div>
+                <div className="incident-actions">
+                  <button className="secondary" onClick={() => void toggleIncidentDetails(incident.id)}>
+                    {expandedIncidentId === incident.id ? "Hide error details" : "View error details"}
+                  </button>
+                  <button
+                    className="secondary"
+                    disabled={!aiStatus?.available || !aiConsent || analyzingIncidentId === incident.id}
+                    onClick={() => void analyzeIncident(incident.id)}
+                  >
+                    {analyzingIncidentId === incident.id ? "Analyzing..." : "✳ Analyze with AI"}
+                  </button>
                 {incident.status !== "resolved" && (
                   <button onClick={() => api(`/api/v1/incidents/${incident.id}`, {
                     method: "PATCH",
@@ -454,6 +674,54 @@ except Exception as exc:
                   }).then(loadIncidents).catch(error => {
                     setMessage(error instanceof Error ? error.message : "Could not resolve incident.");
                   })}>Resolve</button>
+                )}
+                </div>
+                {expandedIncidentId === incident.id && (
+                  <section className="incident-detail" aria-label="Error details">
+                    {detailLoadingId === incident.id && <p>Loading latest event...</p>}
+                    {detailError?.incidentId === incident.id && (
+                      <p className="detail-error">{detailError.message}</p>
+                    )}
+                    {incidentDetail?.incidentId === incident.id && (
+                      <>
+                        <div className="detail-heading">
+                          <h3>Error description</h3>
+                          <span>{incidentDetail.event.environment} · {incidentDetail.event.level}</span>
+                        </div>
+                        <pre className="error-message"><code>{incidentDetail.event.message || "No error message was recorded."}</code></pre>
+                        {incidentDetail.event.stack_trace.length > 0 && (
+                          <>
+                            <h4>Stack trace</h4>
+                            <ol className="stack-frames">
+                              {incidentDetail.event.stack_trace.map((frame, index) => (
+                                <li key={`${frame.file}-${frame.line}-${index}`}>
+                                  <code>{frame.file}:{frame.line}</code>
+                                  <span>{frame.function}()</span>
+                                </li>
+                              ))}
+                            </ol>
+                          </>
+                        )}
+                        <small>Latest event · {new Date(incidentDetail.event.received_at).toLocaleString()}</small>
+                      </>
+                    )}
+                  </section>
+                )}
+                {analysisByIncident[incident.id] && (
+                  <section className="ai-result">
+                    <div className="row ai-result-heading">
+                      <strong><span className="sparkle">✳</span> AI suggestions</strong>
+                      <span className={`confidence confidence-${analysisByIncident[incident.id].analysis.confidence}`}>
+                        AI estimate: {analysisByIncident[incident.id].analysis.confidence}
+                      </span>
+                    </div>
+                    <p>{analysisByIncident[incident.id].analysis.summary}</p>
+                    <h3>Likely causes</h3>
+                    <ul>{analysisByIncident[incident.id].analysis.likely_causes.map((cause, index) => <li key={index}>{cause}</li>)}</ul>
+                    <h3>Suggested next steps</h3>
+                    <ul>{analysisByIncident[incident.id].analysis.recommended_actions.map((action, index) => <li key={index}>{action}</li>)}</ul>
+                    <small>Generated by {analysisByIncident[incident.id].model}. Confidence is not calibrated; suggestions may be wrong. Verify before acting.</small>
+                  </section>
                 )}
               </article>
             ))}

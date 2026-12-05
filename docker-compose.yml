@@ -46,6 +46,8 @@ services:
       ASYNC_INGESTION: "true"
       AUTO_CREATE_TABLES: "false"
       CORS_ORIGINS: http://localhost:5173,http://localhost:8080
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-4-hydrogen}
     ports:
       - "8000:8000"
     depends_on:

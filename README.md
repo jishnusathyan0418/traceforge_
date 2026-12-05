@@ -128,6 +128,8 @@ Re-running it resets an existing `demo@example.com` account to `password123`.
 - Affected-user aggregation
 - Incident resolution workflow
 - Python SDK
+- Public integration guide with a safe sample-event flow
+- Optional, consent-gated Gemini incident triage with minimal redacted event data
 - PostgreSQL schema + Alembic migration
 - Redis/Celery asynchronous production path
 - Retry/backoff for worker failures
@@ -149,6 +151,8 @@ The test suite verifies authentication, duplicate registration, organization/pro
 ## Production
 
 Read [DEPLOYMENT.md](DEPLOYMENT.md).
+
+AI triage is optional. Configure `GEMINI_API_KEY` on the backend only; see [DEPLOYMENT.md](DEPLOYMENT.md#optional-ai-incident-triage) for setup and the free-tier privacy notice.
 
 Before claiming performance numbers on a resume, deploy a staging environment and run the Locust suite against that real deployment. Do not invent throughput or latency metrics.
 

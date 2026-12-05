@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy import select, func
@@ -12,13 +13,15 @@ from app.db.session import get_db
 from app.models import User, Organization, Membership, Project, APIKey, Incident, Event
 from app.schemas import (
     RegisterRequest, LoginRequest, OrganizationCreate, ProjectCreate,
-    APIKeyCreate, EventCreate, IncidentUpdate
+    APIKeyCreate, EventCreate, IncidentUpdate, IncidentAnalysisRequest
 )
 from app.services.event_processor import process_event
-from app.core.rate_limit import ingestion_limiter
+from app.services.gemini_triage import GeminiTriageError, generate_incident_triage
+from app.core.rate_limit import SlidingWindowRateLimiter, ingestion_limiter
 from app.workers.tasks import process_event_task
 
 router = APIRouter(prefix="/api/v1")
+ai_analysis_limiter = SlidingWindowRateLimiter(limit=5, window_seconds=60)
 
 def get_current_user(authorization: str = Header(default=""), db: Session = Depends(get_db)) -> User:
     if not authorization.startswith("Bearer "):
@@ -162,15 +165,26 @@ def ingest_event(payload: EventCreate, authorization: str = Header(default=""), 
 @router.get("/projects/{project_id}/incidents")
 def list_incidents(project_id: str, status_filter: str | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     require_project_member(db, user.id, project_id)
-    query = select(Incident).where(Incident.project_id == project_id)
+    latest_event_message = (
+        select(Event.message)
+        .where(Event.incident_id == Incident.id)
+        .order_by(Event.received_at.desc())
+        .limit(1)
+        .correlate(Incident)
+        .scalar_subquery()
+    )
+    query = select(Incident, latest_event_message.label("latest_event_message")).where(
+        Incident.project_id == project_id
+    )
     if status_filter:
         query = query.where(Incident.status == status_filter)
-    rows = db.execute(query.order_by(Incident.last_seen_at.desc())).scalars().all()
+    rows = db.execute(query.order_by(Incident.last_seen_at.desc())).all()
     return [{
         "id": i.id, "title": i.title, "exception_type": i.exception_type,
+        "latest_event_message": message,
         "status": i.status, "level": i.level, "occurrence_count": i.occurrence_count,
         "affected_user_count": i.affected_user_count
-    } for i in rows]
+    } for i, message in rows]
 
 @router.patch("/incidents/{incident_id}")
 def update_incident(incident_id: str, payload: IncidentUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -193,3 +207,83 @@ def incident_events(incident_id: str, user: User = Depends(get_current_user), db
         "event_id": e.external_event_id, "environment": e.environment, "level": e.level,
         "message": e.message, "user_id": e.user_identifier, "release": e.release
     } for e in rows]
+
+@router.get("/incidents/{incident_id}/events/latest")
+def latest_incident_event(
+    incident_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    incident = db.get(Incident, incident_id)
+    if not incident:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    require_project_member(db, user.id, incident.project_id)
+    event = db.scalar(
+        select(Event)
+        .where(Event.incident_id == incident_id)
+        .order_by(Event.received_at.desc())
+        .limit(1)
+    )
+    if event is None:
+        raise HTTPException(status_code=404, detail="No event is available for this incident")
+
+    return {
+        "event_id": event.external_event_id,
+        "environment": event.environment,
+        "level": event.level,
+        "message": event.message,
+        "stack_trace": json.loads(event.stack_trace or "[]"),
+        "received_at": event.received_at,
+    }
+
+@router.get("/ai/status")
+def ai_status(_user: User = Depends(get_current_user)):
+    return {
+        "available": bool(settings.gemini_api_key),
+        "model": settings.gemini_model,
+    }
+
+@router.post("/incidents/{incident_id}/analysis")
+async def analyze_incident(
+    incident_id: str,
+    payload: IncidentAnalysisRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not payload.confirm_external_processing:
+        raise HTTPException(
+            status_code=400,
+            detail="Confirm that this redacted incident data may be sent to Google Gemini.",
+        )
+
+    incident = db.get(Incident, incident_id)
+    if not incident:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    require_project_member(db, user.id, incident.project_id)
+    if not settings.gemini_api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="AI triage is not configured. Add GEMINI_API_KEY to the backend environment.",
+        )
+
+    event = db.scalar(
+        select(Event)
+        .where(Event.incident_id == incident_id)
+        .order_by(Event.received_at.desc())
+        .limit(1)
+    )
+    if event is None:
+        raise HTTPException(status_code=404, detail="No event is available for this incident")
+
+    ai_analysis_limiter.check(user.id)
+    try:
+        analysis = await generate_incident_triage(
+            incident,
+            event,
+            settings.gemini_api_key,
+            settings.gemini_model,
+        )
+    except GeminiTriageError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    return {"model": settings.gemini_model, "analysis": analysis.model_dump()}

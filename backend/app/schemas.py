@@ -1,5 +1,5 @@
 from pydantic import BaseModel, EmailStr, Field
-from typing import Any
+from typing import Any, Literal
 
 class RegisterRequest(BaseModel):
     email: EmailStr
@@ -43,3 +43,20 @@ class EventCreate(BaseModel):
 
 class IncidentUpdate(BaseModel):
     status: str = Field(pattern=r"^(unresolved|resolved|ignored)$")
+
+class IncidentAnalysisRequest(BaseModel):
+    confirm_external_processing: bool = False
+
+class IncidentAnalysisResult(BaseModel):
+    summary: str = Field(description="Brief explanation; do not state a definite root cause.")
+    likely_causes: list[str] = Field(
+        max_length=5,
+        description="Up to five plausible causes supported by the incident evidence.",
+    )
+    recommended_actions: list[str] = Field(
+        max_length=5,
+        description="Up to five safe, non-destructive debugging steps.",
+    )
+    confidence: Literal["low", "medium", "high"] = Field(
+        description="Qualitative model estimate only; not calibrated.",
+    )

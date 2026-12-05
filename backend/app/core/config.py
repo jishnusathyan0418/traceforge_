@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     async_ingestion: bool = False
     auto_create_tables: bool = True
     cors_origins: str = "http://localhost:5173,http://localhost:8080"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-4-hydrogen"
 
     @field_validator("database_url", mode="before")
     @classmethod
