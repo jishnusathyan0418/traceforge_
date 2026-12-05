@@ -1,3 +1,6 @@
+from typing import Any
+
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -10,6 +13,19 @@ class Settings(BaseSettings):
     async_ingestion: bool = False
     auto_create_tables: bool = True
     cors_origins: str = "http://localhost:5173,http://localhost:8080"
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def use_psycopg_driver(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            for prefix in (
+                "postgres://",
+                "postgresql://",
+                "postgresql+psycopg2://",
+            ):
+                if value.startswith(prefix):
+                    return "postgresql+psycopg://" + value[len(prefix):]
+        return value
 
     model_config = SettingsConfigDict(
         env_file=".env",

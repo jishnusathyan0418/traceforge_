@@ -12,7 +12,7 @@
 
 ```text
 ENVIRONMENT=production
-DATABASE_URL=postgresql+psycopg://USER:PASSWORD@HOST:5432/DBNAME
+DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DBNAME
 REDIS_URL=redis://HOST:6379/0
 JWT_SECRET=<strong-random-secret>
 ACCESS_TOKEN_MINUTES=60
@@ -20,6 +20,8 @@ ASYNC_INGESTION=true
 AUTO_CREATE_TABLES=false
 CORS_ORIGINS=https://your-frontend.example.com
 ```
+
+Render's internal PostgreSQL URL can be pasted as provided. The application converts `postgres://` and `postgresql://` URLs to the installed psycopg 3 driver automatically.
 
 Generate `JWT_SECRET` locally:
 
