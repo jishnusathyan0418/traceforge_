@@ -1,13 +1,26 @@
 import json
 from fastapi.testclient import TestClient
 from app.main import app
+from app.core.security import hash_password
+from app.db.session import SessionLocal
+from app.models import User
 
 client = TestClient(app)
 
 email = "demo@example.com"
 password = "password123"
 
-client.post("/api/v1/auth/register", json={"email": email, "password": password})
+registration = client.post("/api/v1/auth/register", json={"email": email, "password": password})
+if registration.status_code == 409:
+    with SessionLocal() as db:
+        user = db.query(User).filter_by(email=email).one_or_none()
+        if user is None:
+            registration.raise_for_status()
+        user.password_hash = hash_password(password)
+        db.commit()
+else:
+    registration.raise_for_status()
+
 login = client.post("/api/v1/auth/login", json={"email": email, "password": password})
 login.raise_for_status()
 token = login.json()["access_token"]

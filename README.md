@@ -108,6 +108,7 @@ PYTHONPATH=. python ../scripts/seed_demo.py
 ```
 
 The script prints the login, project ID and API key.
+Re-running it resets an existing `demo@example.com` account to `password123`.
 
 ## Core features
 
