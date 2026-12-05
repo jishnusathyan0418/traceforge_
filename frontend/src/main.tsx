@@ -73,6 +73,7 @@ function slugify(value: string) {
 function App() {
   const [token, setToken] = useState(localStorage.getItem("traceforge_token") || "");
   const [authView, setAuthView] = useState<"login" | "register" | null>(null);
+  const [showGuide, setShowGuide] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [organizations, setOrganizations] = useState<Organization[]>([]);
@@ -473,6 +474,16 @@ except Exception as exc:
     );
   }
 
+  if (showGuide) {
+    return (
+      <WelcomePage
+        onSignIn={() => setShowGuide(false)}
+        onCreateAccount={() => setShowGuide(false)}
+        onReturnToDashboard={() => setShowGuide(false)}
+      />
+    );
+  }
+
   return (
     <main className="shell">
       <header>
@@ -480,7 +491,10 @@ except Exception as exc:
           <div className="eyebrow">TraceForge</div>
           <h1>Incident Intelligence</h1>
         </div>
-        <button className="secondary" onClick={signOut}>Sign out</button>
+        <div className="header-actions">
+          <button className="secondary" onClick={() => setShowGuide(true)}>Product &amp; integration guide</button>
+          <button className="secondary" onClick={signOut}>Sign out</button>
+        </div>
       </header>
 
       {workspaceLoading ? (

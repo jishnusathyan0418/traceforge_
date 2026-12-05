@@ -3,6 +3,7 @@ import React, { useState } from "react";
 type WelcomePageProps = {
   onSignIn: () => void;
   onCreateAccount: () => void;
+  onReturnToDashboard?: () => void;
 };
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
@@ -28,8 +29,10 @@ except RuntimeError as error:
         release="1.0.0",
     )`;
 
-function WelcomePage({ onSignIn, onCreateAccount }: WelcomePageProps) {
+function WelcomePage({ onSignIn, onCreateAccount, onReturnToDashboard }: WelcomePageProps) {
   const [copied, setCopied] = useState("");
+  const signInAction = onReturnToDashboard || onSignIn;
+  const createAction = onReturnToDashboard || onCreateAccount;
 
   async function copy(value: string, label: string) {
     try {
@@ -53,8 +56,12 @@ function WelcomePage({ onSignIn, onCreateAccount }: WelcomePageProps) {
           <a href="#ai-triage">AI triage</a>
         </nav>
         <div className="site-actions">
-          <button className="button-quiet" onClick={onSignIn}>Sign in</button>
-          <button onClick={onCreateAccount}>Create workspace <span aria-hidden="true">↗</span></button>
+          <button className="button-quiet" onClick={signInAction}>
+            {onReturnToDashboard ? "Back to dashboard" : "Sign in"}
+          </button>
+          <button onClick={createAction}>
+            {onReturnToDashboard ? "Back to dashboard" : "Create workspace"} <span aria-hidden="true">↗</span>
+          </button>
         </div>
       </header>
 
@@ -67,7 +74,9 @@ function WelcomePage({ onSignIn, onCreateAccount }: WelcomePageProps) {
             they happen and who is affected, then gives your team a clear place to investigate.
           </p>
           <div className="hero-actions">
-            <button onClick={onCreateAccount}>Start with your first project <span aria-hidden="true">→</span></button>
+            <button onClick={createAction}>
+              {onReturnToDashboard ? "Open your workspace" : "Start with your first project"} <span aria-hidden="true">→</span>
+            </button>
             <a className="text-link" href="#how-it-works">See how TraceForge works <span aria-hidden="true">↓</span></a>
           </div>
           <p className="hero-footnote">No monitoring jargon. Connect your app, trigger one test error, and see the full path.</p>
@@ -243,8 +252,12 @@ function WelcomePage({ onSignIn, onCreateAccount }: WelcomePageProps) {
         <p className="eyebrow">Ready when you are</p>
         <h2>Make the next error easier to understand.</h2>
         <p>Create a workspace, connect a project, and send a safe sample exception.</p>
-        <button onClick={onCreateAccount}>Create your TraceForge workspace <span aria-hidden="true">→</span></button>
-        <p className="cta-login">Already have an account? <button className="inline-button" onClick={onSignIn}>Sign in</button></p>
+        <button onClick={createAction}>
+          {onReturnToDashboard ? "Return to your workspace" : "Create your TraceForge workspace"} <span aria-hidden="true">→</span>
+        </button>
+        {!onReturnToDashboard && (
+          <p className="cta-login">Already have an account? <button className="inline-button" onClick={onSignIn}>Sign in</button></p>
+        )}
       </section>
 
       <footer className="welcome-footer">
